@@ -24,7 +24,7 @@ The Arduino cannot read standard image files (`.jpg`, `.png`). To display the re
 ### 📸 Testing the Display
 Below is a photo of the "STE" reference logo successfully rendered on the 128x64 OLED screen:
 
-![Logo Test](ste_logo_test.jpg) 
+![Logo Test](images/ste_logo_test.jpg) 
 
 ### ⚙️ Exact Settings Used for Conversion:
 To ensure the logo looked correct, we used strict settings in the image-to-code converter tool:
