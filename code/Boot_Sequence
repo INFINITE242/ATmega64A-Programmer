@@ -1,0 +1,90 @@
+#include <Wire.h>
+#include <Adafruit_GFX.h>
+#include <Adafruit_SSD1306.h>
+#include <SPI.h>
+#include <SD.h>
+
+#define SCREEN_WIDTH 128
+#define SCREEN_HEIGHT 64
+#define OLED_RESET    -1 
+Adafruit_SSD1306 display(SCREEN_WIDTH, SCREEN_HEIGHT, &Wire, OLED_RESET);
+
+// --- UI Buttons ---
+const int btnUp = 3;     
+const int btnDown = 2;   
+const int btnSelect = 4; 
+const int btnBack = A0;  
+
+// --- SD Card ---
+const int chipSelect = 10;
+
+String hexFiles[10];
+int fileCount = 0;
+int menuItem = 0;
+int topItem = 0; 
+
+// --- Logos (Add your full arrays here) ---
+const unsigned char STE_Logo [] PROGMEM = { 0x00 }; 
+const unsigned char TriTroIn_Logo [] PROGMEM = { 0x00 }; 
+
+void setup() {
+  pinMode(btnUp, INPUT_PULLUP); pinMode(btnDown, INPUT_PULLUP);
+  pinMode(btnSelect, INPUT_PULLUP); pinMode(btnBack, INPUT_PULLUP);
+
+  if(!display.begin(SSD1306_SWITCHCAPVCC, 0x3C)) { for(;;); }
+
+  // Boot Sequence
+  display.clearDisplay(); display.setTextColor(SSD1306_WHITE);
+  display.drawBitmap(0, 16, STE_Logo, 128, 32, SSD1306_WHITE); display.display(); delay(2000); 
+  display.clearDisplay();
+  display.drawBitmap(0, 16, TriTroIn_Logo, 128, 32, SSD1306_WHITE); display.display(); delay(2000); 
+  
+  display.clearDisplay(); display.setTextSize(1); display.setCursor(10, 15); display.print("TARGET CHIP:");
+  display.setTextSize(2); display.setCursor(16, 30); display.print("ATmega64A");
+  display.setTextSize(1); display.setCursor(28, 55); display.print("READY TO FLASH");
+  display.display(); delay(2000); 
+
+  // SD Card Init
+  display.clearDisplay(); display.setCursor(10, 25); display.print("Scanning SD..."); display.display();
+  if (!SD.begin(chipSelect)) {
+    display.clearDisplay(); display.setCursor(10, 20); display.print("SD Card Error!"); display.display(); while (true); 
+  }
+
+  File root = SD.open("/");
+  while (true) {
+    File entry = root.openNextFile();
+    if (!entry) break;
+    String fileName = entry.name();
+    if (!entry.isDirectory() && (fileName.endsWith(".hex") || fileName.endsWith(".HEX"))) {
+      if (fileCount < 10) { hexFiles[fileCount] = fileName; fileCount++; }
+    }
+    entry.close();
+  }
+  drawMenu();
+}
+
+void drawMenu() {
+  display.clearDisplay();
+  display.fillRect(0, 0, 128, 14, SSD1306_WHITE); display.setTextColor(SSD1306_BLACK); 
+  display.setCursor(20, 3); display.print("SELECT HEX FILE");
+  display.setTextColor(SSD1306_WHITE); 
+  for (int i = 0; i < 3; i++) {
+    int fileIdx = topItem + i;
+    if (fileIdx < fileCount) {
+      display.setCursor(5, 22 + (i * 14));
+      if (fileIdx == menuItem) display.print("> "); else display.print("  ");
+      display.print(hexFiles[fileIdx]);
+    }
+  }
+  display.display();
+}
+
+void loop() {
+  if (digitalRead(btnUp) == LOW) { if (menuItem > 0) { menuItem--; if (menuItem < topItem) topItem--; drawMenu(); } delay(200); }
+  if (digitalRead(btnDown) == LOW) { if (menuItem < fileCount - 1) { menuItem++; if (menuItem >= topItem + 3) topItem++; drawMenu(); } delay(200); }
+  if (digitalRead(btnSelect) == LOW) { 
+    display.clearDisplay(); display.setCursor(10, 25); display.print("Selected: "); 
+    display.print(hexFiles[menuItem]); display.display(); delay(2000); drawMenu(); 
+  }
+  if (digitalRead(btnBack) == LOW) { menuItem = 0; topItem = 0; drawMenu(); delay(200); }
+}
