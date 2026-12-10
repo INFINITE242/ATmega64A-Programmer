@@ -1,0 +1,213 @@
+#include <Wire.h>
+#include <Adafruit_GFX.h>
+#include <Adafruit_SSD1306.h>
+#include <SPI.h>
+#include <SD.h>
+
+#define SCREEN_WIDTH 128
+#define SCREEN_HEIGHT 64
+Adafruit_SSD1306 display(SCREEN_WIDTH, SCREEN_HEIGHT, &Wire, -1);
+
+// --- UI Buttons ---
+const int btnUp = 3;     
+const int btnDown = 2;   
+const int btnSelect = 4; 
+const int btnBack = A0;  
+
+// --- SD Card ---
+const int chipSelect = 10;
+
+// --- Target ATmega64A ISP Pins ---
+const int ispPDI = 5;   // D5 -> PDI (Pin 1 on header)
+const int ispPDO = 6;   // D6 -> PDO (Pin 9 on header)
+const int ispSCK = 7;   // D7 -> SCK (Pin 7 on header)
+const int ispRST = 8;   // D8 -> RESET (Pin 5 on header)
+
+String hexFiles[10];
+int fileCount = 0, menuItem = 0, topItem = 0; 
+
+// ==============================================================
+// PASTE YOUR STE LOGO AND TRITROIN LOGO ARRAYS HERE
+// ==============================================================
+const unsigned char STE_Logo [] PROGMEM = { 
+  0x00 // Replace this line with your full STE logo array
+}; 
+const unsigned char TriTroIn_Logo [] PROGMEM = { 
+  0x00 // Replace this line with your full TriTroIn logo array
+}; 
+// ==============================================================
+
+void setup() {
+  pinMode(btnUp, INPUT_PULLUP); pinMode(btnDown, INPUT_PULLUP);
+  pinMode(btnSelect, INPUT_PULLUP); pinMode(btnBack, INPUT_PULLUP);
+  
+  pinMode(ispPDI, OUTPUT); pinMode(ispSCK, OUTPUT);
+  pinMode(ispRST, OUTPUT); pinMode(ispPDO, INPUT);
+  digitalWrite(ispRST, HIGH); 
+
+  if(!display.begin(SSD1306_SWITCHCAPVCC, 0x3C)) { for(;;); }
+
+  // --- BOOT SEQUENCE ---
+  display.clearDisplay(); display.setTextColor(SSD1306_WHITE);
+  display.drawBitmap(0, 16, STE_Logo, 128, 32, SSD1306_WHITE); display.display(); delay(2000); 
+  display.clearDisplay();
+  display.drawBitmap(0, 16, TriTroIn_Logo, 128, 32, SSD1306_WHITE); display.display(); delay(2000); 
+  
+  display.clearDisplay(); display.setTextSize(1); display.setCursor(10, 15); display.print("TARGET CHIP:");
+  display.setTextSize(2); display.setCursor(16, 30); display.print("ATmega64A");
+  display.setTextSize(1); display.setCursor(28, 55); display.print("READY TO FLASH");
+  display.display(); delay(2000); 
+
+  // --- SD CARD INIT ---
+  display.clearDisplay(); display.setCursor(10, 25); display.print("Scanning SD..."); display.display();
+  if (!SD.begin(chipSelect)) {
+    display.clearDisplay(); display.setCursor(10, 20); display.print("SD Card Error!"); display.display(); while (true); 
+  }
+
+  // Read files from SD
+  File root = SD.open("/");
+  while (true) {
+    File entry = root.openNextFile();
+    if (!entry) break;
+    String fileName = entry.name();
+    if (!entry.isDirectory() && (fileName.endsWith(".hex") || fileName.endsWith(".HEX"))) {
+      if (fileCount < 10) { hexFiles[fileCount] = fileName; fileCount++; }
+    }
+    entry.close();
+  }
+  
+  if (fileCount == 0) {
+    display.clearDisplay(); display.setCursor(10, 20); display.print("No .hex files!"); display.display(); while(true);
+  }
+  
+  drawMenu();
+}
+
+void drawMenu() {
+  display.clearDisplay();
+  display.fillRect(0, 0, 128, 14, SSD1306_WHITE); display.setTextColor(SSD1306_BLACK); 
+  display.setCursor(20, 3); display.print("SELECT HEX FILE");
+  display.setTextColor(SSD1306_WHITE); 
+  
+  for (int i = 0; i < 3; i++) {
+    int fileIdx = topItem + i;
+    if (fileIdx < fileCount) {
+      display.setCursor(5, 22 + (i * 14));
+      if (fileIdx == menuItem) display.print("> "); else display.print("  ");
+      display.print(hexFiles[fileIdx]);
+    }
+  }
+  display.display();
+}
+
+// --- ISP Core Engine ---
+void ispTransfer(byte data) {
+  for (uint8_t i = 0; i < 8; i++) {
+    digitalWrite(ispPDI, (data & 0x80) ? HIGH : LOW);
+    data <<= 1; 
+    digitalWrite(ispSCK, HIGH); delayMicroseconds(20); 
+    digitalWrite(ispSCK, LOW);  delayMicroseconds(20);
+  }
+}
+
+void enterProgMode() {
+  digitalWrite(ispRST, LOW); delay(50); 
+  ispTransfer(0xAC); ispTransfer(0x53); ispTransfer(0x00); ispTransfer(0x00);
+  delay(20);
+}
+
+void exitProgMode() {
+  digitalWrite(ispRST, HIGH);
+}
+
+// --- Fuse Writing Engine ---
+void writeFuse(byte fuseCommand, byte fuseValue) {
+  ispTransfer(0xAC);
+  ispTransfer(fuseCommand);
+  ispTransfer(0x00);
+  ispTransfer(fuseValue);
+  delay(50); 
+}
+
+// --- Flash File Engine ---
+void flashFile(String filename) {
+  File hexFile = SD.open(filename);
+  if (!hexFile) return;
+
+  enterProgMode();
+  
+  // 1. Chip Erase
+  display.clearDisplay(); display.setTextSize(1); display.setCursor(10, 20); 
+  display.print("ERASING CHIP..."); display.display();
+  ispTransfer(0xAC); ispTransfer(0x80); ispTransfer(0x00); ispTransfer(0x00); 
+  delay(1000); 
+
+  // 2. Write Fuses
+  display.clearDisplay(); 
+  display.setCursor(10, 15); display.print("WRITING FUSES:");
+  display.setCursor(10, 35); display.print("L: 0x0D");
+  display.setCursor(10, 45); display.print("H: 0x4D");
+  display.setCursor(10, 55); display.print("E: 0xFF  Lk: 0xFF");
+  display.display();
+  
+  writeFuse(0xA0, 0x0D); // Low
+  writeFuse(0xA8, 0x4D); // High
+  writeFuse(0xA4, 0xFF); // Ext
+  writeFuse(0xE0, 0xFF); // Lock
+  delay(1000); 
+
+  // 3. Write Flash Data
+  display.clearDisplay(); display.setCursor(10, 20); 
+  display.print("FLASHING HEX..."); display.display();
+  
+  uint16_t address = 0;
+  while (hexFile.available()) {
+    String line = hexFile.readStringUntil('\n'); line.trim();
+    if (line.startsWith(":")) {
+      int byteCount = strtol(line.substring(1, 3).c_str(), NULL, 16);
+      if (byteCount == 0) break;
+      int recordType = strtol(line.substring(7, 9).c_str(), NULL, 16);
+      
+      if (recordType == 0x00) {
+        char addrStr[5]; line.substring(3, 7).toCharArray(addrStr, 5);
+        address = strtol(addrStr, NULL, 16);
+
+        ispTransfer(0x48); ispTransfer(0x00); ispTransfer((byte)(address >> 8)); ispTransfer(0x00);
+        ispTransfer(0x40); ispTransfer(0x00); ispTransfer((byte)(address & 0xFF)); ispTransfer(0x00);
+
+        for (int i = 0; i < byteCount; i += 2) {
+          int data1 = strtol(line.substring(9 + (i * 2), 11 + (i * 2)).c_str(), NULL, 16);
+          int data2 = strtol(line.substring(11 + (i * 2), 13 + (i * 2)).c_str(), NULL, 16);
+          ispTransfer(0x40); ispTransfer(0x00); ispTransfer(data1); ispTransfer(0x00);
+          ispTransfer(0x48); ispTransfer(0x00); ispTransfer(data2); ispTransfer(0x00);
+        }
+      }
+    }
+  }
+  hexFile.close();
+  
+  // 4. Reset Chip
+  exitProgMode();
+}
+
+void loop() {
+  if (digitalRead(btnUp) == LOW) { if (menuItem > 0) { menuItem--; if (menuItem < topItem) topItem--; drawMenu(); } delay(200); }
+  if (digitalRead(btnDown) == LOW) { if (menuItem < fileCount - 1) { menuItem++; if (menuItem >= topItem + 3) topItem++; drawMenu(); } delay(200); }
+  
+  if (digitalRead(btnSelect) == LOW) {
+    display.clearDisplay(); display.setCursor(10, 20); display.print("SELECTED:"); 
+    display.setCursor(10, 40); display.print(hexFiles[menuItem]); display.display();
+    delay(1000);
+    
+    flashFile(hexFiles[menuItem]); 
+    
+    display.clearDisplay(); 
+    display.setCursor(10, 20); display.setTextSize(1); display.print("UPLOAD COMPLETE!");
+    display.setCursor(10, 40); display.print("Fuses Written.");
+    display.display();
+    
+    delay(3000); 
+    drawMenu(); 
+  }
+  if (digitalRead(btnBack) == LOW) { menuItem = 0; topItem = 0; drawMenu(); delay(200); }
+}
