@@ -1,0 +1,93 @@
+#include <Wire.h>
+#include <Adafruit_GFX.h>
+#include <Adafruit_SSD1306.h>
+
+#define SCREEN_WIDTH 128
+#define SCREEN_HEIGHT 64
+#define OLED_RESET    -1 
+Adafruit_SSD1306 display(SCREEN_WIDTH, SCREEN_HEIGHT, &Wire, OLED_RESET);
+
+// --- Target Pins ---
+const int ispPDI  = 5;  // Data In (MOSI)
+const int ispPDO  = 6;  // Data Out (MISO)
+const int ispSCK  = 7;  // Clock
+const int ispRST  = 8;  // Reset
+
+void setup() {
+  Serial.begin(9600);
+  pinMode(ispPDI, OUTPUT);
+  pinMode(ispSCK, OUTPUT);
+  pinMode(ispRST, OUTPUT);
+  pinMode(ispPDO, INPUT);
+  digitalWrite(ispRST, HIGH); 
+
+  if(!display.begin(SSD1306_SWITCHCAPVCC, 0x3C)) { for(;;); }
+
+  display.clearDisplay();
+  display.setTextColor(SSD1306_WHITE);
+  display.setTextSize(1);
+  display.setCursor(10, 20);
+  display.print("Connecting to Chip...");
+  display.display();
+
+  // Try to enter programming mode
+  byte sig1 = readSignature(0x00);
+  byte sig2 = readSignature(0x01);
+  byte sig3 = readSignature(0x02);
+
+  display.clearDisplay();
+  display.setCursor(10, 10);
+  display.print("CHIP SIGNATURE:");
+  
+  display.setCursor(10, 30);
+  display.print("Byte 1: 0x"); display.print(sig1, HEX);
+  
+  display.setCursor(10, 45);
+  display.print("Byte 2: 0x"); display.print(sig2, HEX);
+  
+  display.setCursor(10, 60);
+  display.print("Byte 3: 0x"); display.print(sig3, HEX);
+  
+  display.display();
+}
+
+// Send a byte via Software SPI
+void ispTransfer(byte data) {
+  for (uint8_t i = 0; i < 8; i++) {
+    digitalWrite(ispPDI, (data & 0x80) ? HIGH : LOW);
+    data <<= 1;
+    digitalWrite(ispSCK, HIGH); delayMicroseconds(10);
+    digitalWrite(ispSCK, LOW);  delayMicroseconds(10);
+  }
+}
+
+// Receive a byte via Software SPI
+byte ispReceive() {
+  byte data = 0;
+  for (uint8_t i = 0; i < 8; i++) {
+    digitalWrite(ispSCK, HIGH); delayMicroseconds(10);
+    data <<= 1;
+    if (digitalRead(ispPDO)) data |= 1;
+    digitalWrite(ispSCK, LOW);  delayMicroseconds(10);
+  }
+  return data;
+}
+
+// Read the signature from the ATmega64A
+byte readSignature(byte addr) {
+  digitalWrite(ispRST, LOW); // Enter programming mode
+  delay(20);
+  
+  ispTransfer(0xAC); // Command: Read Signature
+  ispTransfer(0x30);
+  ispTransfer(0x00);
+  ispTransfer(addr);
+  byte response = ispReceive();
+  
+  digitalWrite(ispRST, HIGH); // Exit programming mode
+  return response;
+}
+
+void loop() {
+  // Do nothing
+}
